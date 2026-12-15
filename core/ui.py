@@ -177,7 +177,8 @@ def download(label, sheets, filename, key):
 # ---------------------------------------------------------------- highlighted tables
 _TONE = {"good": "background-color:#DCFCE7;color:#14532D;font-weight:700",
          "warn": "background-color:#FEF3C7;color:#78350F;font-weight:700",
-         "bad": "background-color:#FEE2E2;color:#7F1D1D;font-weight:700"}
+         "bad": "background-color:#FEE2E2;color:#7F1D1D;font-weight:700",
+         "risk": "background-color:#FDBA74;color:#7C2D12;font-weight:800"}      # AT RISK couriers: orange, apart from amber "watch"
 
 
 def _fmt(v):
@@ -199,7 +200,16 @@ def rnd(df, nd=2):
     return out
 
 
-def styled(df, rules=None, first_row=False, text_cols=None):
+def tone_css(t):
+    return _TONE.get(t, "")
+
+
+def _tone_for(df, tone):
+    """The cell-colour frame lined up with df (same rows and columns), empty where nothing is set."""
+    return tone.reindex(index=df.index, columns=df.columns).fillna("")
+
+
+def styled(df, rules=None, first_row=False, text_cols=None, tone=None):
     rl = {**I.TABLE_RULES, **(rules or {})}
     rl = {c: r for c, r in rl.items() if c in df.columns}
     sty = df.style.format(_fmt)
@@ -215,6 +225,9 @@ def styled(df, rules=None, first_row=False, text_cols=None):
     tc = [c for c in (text_cols or ["Status", "Segment"]) if c in df.columns]
     if tc:
         mp(lambda v: _TONE.get(I.tone_of_text(v), ""), subset=tc)
+    if tone is not None:                                   # per-cell colours decided by the page (win over the column rules)
+        tn = _tone_for(df, tone)
+        sty = sty.apply(lambda _: tn, axis=None)
     return sty
 
 
@@ -266,10 +279,10 @@ def page_export():
             st.caption("PDF is off: add reportlab to requirements.txt")
 
 
-def table(df, name, key, height=None, export=True, rules=None, first_row=False, text_cols=None):
+def table(df, name, key, height=None, export=True, rules=None, first_row=False, text_cols=None, tone=None):
     h = height or min(740, 38 + 35 * (len(df) + 1))
-    st.dataframe(styled(df, rules, first_row, text_cols), width="stretch", hide_index=True, height=h)
-    export_row(df, name, key, rules=rules, first_row=first_row, text_cols=text_cols)
+    st.dataframe(styled(df, rules, first_row, text_cols, tone), width="stretch", hide_index=True, height=h)
+    export_row(df, name, key, rules=rules, first_row=first_row, text_cols=text_cols, tone=None if tone is None else _tone_for(df, tone))
 
 
 def search(df, key, cols=("Courier ID", "Name")):
@@ -552,6 +565,22 @@ def company(platform, cities, d1, d2, ctype):
 def get_couriers():
     f = filters()
     return couriers(f["platform"], f["cities"], f["d1"], f["d2"], f["sup"], f["ctype"], f["veh"])
+
+
+def month_status():
+    """{courier_id: "VALID" / "AT RISK" / "INVALID"} for the month of the last selected day: the same verdict as the Validation page."""
+    f = filters()
+    try:
+        mo = pd.Timestamp(f["d2"]).to_period("M")
+        m1, m2 = mo.start_time.date(), mo.end_time.date()
+        d = couriers(f["platform"], f["cities"], m1, m2, f["sup"], f["ctype"], f["veh"])
+        if d.empty:
+            return {}
+        last = d["date"].max()
+        v = I.monthly_verdict(d, last, max(0, (pd.Timestamp(m2) - last).days), m1, m2)
+        return {} if v.empty else dict(zip(v["Courier ID"], v["Result"]))
+    except Exception:
+        return {}
 
 
 def get_company():

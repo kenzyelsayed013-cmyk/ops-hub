@@ -16,9 +16,9 @@ try:
 except Exception:
     HAS_PDF = False
 
-BG = {"good": "DCFCE7", "warn": "FEF3C7", "bad": "FEE2E2"}
-FG = {"good": "14532D", "warn": "78350F", "bad": "7F1D1D"}
-CSS_TONE = {"DCFCE7": "good", "FEF3C7": "warn", "FEE2E2": "bad"}
+BG = {"good": "DCFCE7", "warn": "FEF3C7", "bad": "FEE2E2", "risk": "FDBA74"}
+FG = {"good": "14532D", "warn": "78350F", "bad": "7F1D1D", "risk": "7C2D12"}
+CSS_TONE = {"DCFCE7": "good", "FEF3C7": "warn", "FEE2E2": "bad", "FDBA74": "risk"}
 FONT, BOLD, UNICODE = "Helvetica", "Helvetica-Bold", False
 
 
