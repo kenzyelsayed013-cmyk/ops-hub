@@ -1,3 +1,4 @@
+import numpy as np
 import pandas as pd
 import streamlit as st
 from core import ui, metrics as M, insights as I
@@ -98,13 +99,25 @@ def render():
         pick = st.selectbox("Day", ["Whole period"] + days, format_func=lambda x: x if isinstance(x, str) else f"{pd.Timestamp(x):%a %d %b %Y}", key="ov_cday")
         x = cd0 if isinstance(pick, str) else cd0[cd0["date"] == pd.Timestamp(pick)]
         x = x.assign(cancelled=(x["accepted"] - x["delivered"]).clip(lower=0))
-        rows = []
+        R = I.RULES
+        mkey = pd.Timestamp(f["d2"]).strftime("%Y-%m")
+        status = ui.month_status()                         # VALID / AT RISK / INVALID this month, as on the Validation page
+        wdays = I.work_days(x)
+        mand = x["date"].dt.dayofweek.isin(R["mandatory_weekdays"]) | x["date"].dt.strftime("%Y-%m-%d").isin(R["mandatory_dates"])
+        x = x.assign(_min=np.where(mand, R["min_orders_mandatory"], R["min_orders_normal"]))
+        rows, otone = [], {}
         for cid, g in x.groupby("courier_id"):
             if not ((g["delivered"] > 0).any() or (g["valid_hrs"] > 0).any() or (g["accepted"] > 0).any()):
                 continue
             dl = g["delivered"].sum()
             ot = g["w_ontime"].sum()
+            wd = wdays.loc[cid] if cid in wdays.index else pd.Series({"Days Worked": 0, "Valid Days": 0, "Invalid Days": 0, "Absent Days": 0})
+            on = g[(g["valid_hrs"] > 0) | (g["delivered"] > 0)]
+            if len(on):                                    # red = under the minimum of his worked days, green = on his target pace, amber = between
+                otone[cid] = I.orders_tone(dl, on["_min"].sum(), I.day_target(g["city"].iloc[-1], mkey) * int(wd["Days Worked"]))
             rows.append({"Courier ID": cid, "Name": g["name"].iloc[-1], "City": g["city"].iloc[-1], "Supervisor": g["supervisor"].iloc[-1],
+                         "Month Status": status.get(cid, "–"), "Days Worked": int(wd["Days Worked"]), "Valid Days": int(wd["Valid Days"]),
+                         "Invalid Days": int(wd["Invalid Days"]), "Absent Days": int(wd["Absent Days"]),
                          "Online Hours": g["valid_hrs"].sum(), "Orders Accepted": g["accepted"].sum(), "Orders Delivered": dl,
                          "Cancelled": g["cancelled"].sum(), "Rejected (Courier)": g["rejected_courier"].sum(), "Rejected (Auto)": g["rejected_auto"].sum(),
                          "Delivery-Issue (est.)": g["di_cancels"].sum(), "Delivery Issue %": I.di_avg(g, "cancel_rate_di", "accepted") * 100,
@@ -113,13 +126,22 @@ def render():
         if ct_.empty:
             st.info("No courier activity in this selection.")
         else:
-            tot_ = {"Courier ID": "", "Name": "ALL COURIERS", "City": "", "Supervisor": "", **{c: ct_[c].sum() for c in ["Online Hours", "Orders Accepted", "Orders Delivered",
+            tot_ = {"Courier ID": "", "Name": "ALL COURIERS", "City": "", "Supervisor": "", "Month Status": "",
+                    **{c: ct_[c].sum() for c in ["Days Worked", "Valid Days", "Invalid Days", "Absent Days", "Online Hours", "Orders Accepted", "Orders Delivered",
                     "Cancelled", "Rejected (Courier)", "Rejected (Auto)", "Delivery-Issue (est.)", "On-time Orders", "Late Orders"]},
                     "Delivery Issue %": I.di_avg(x, "cancel_rate_di", "accepted") * 100,
                     "On-time %": ct_["On-time Orders"].sum() / ct_["Orders Delivered"].sum() * 100 if ct_["Orders Delivered"].sum() else float("nan")}
             ct_ = pd.concat([pd.DataFrame([tot_]), ct_], ignore_index=True)
+            tone = pd.DataFrame("", index=ct_.index, columns=ct_.columns)
+            tone["Orders Delivered"] = ct_["Courier ID"].map(otone).map(ui.tone_css).fillna("")
+            risk = ct_["Month Status"] == "AT RISK"         # couriers in danger stand out: ID + name in orange
+            tone.loc[risk, ["Courier ID", "Name"]] = ui.tone_css("risk")
+            st.caption(f"Orders Delivered: red = under the minimum for the days he worked ({R['min_orders_normal']} a day, {R['min_orders_mandatory']} on mandatory days) · "
+                       "amber = above the minimum but behind his monthly-target pace · green = on the target pace.  "
+                       "Orange name = AT RISK this month.  Valid + Invalid days = days worked; Absent = scheduled days he was not online.")
             fname = f"couriers_{'period' if isinstance(pick, str) else pd.Timestamp(pick).strftime('%Y%m%d')}_{f['platform']}"
-            ui.table(ui.search(ct_, "ov_cq"), fname, "ov_ct", first_row=True, height=520)
+            ui.table(ui.search(ct_, "ov_cq"), fname, "ov_ct", first_row=True, height=520, text_cols=["Month Status"],
+                     rules={"Invalid Days": (0, int(R["max_invalid_days"]), False), "Absent Days": (0, 2, False)}, tone=tone)
 
     # ---------------------------------------------------------- scorecard
     ui.section("Full scorecard", "every company metric · this period vs previous · status against target where a target exists")
