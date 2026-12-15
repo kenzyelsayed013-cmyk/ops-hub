@@ -139,7 +139,9 @@ def tone_of_text(v):
         return "bad"
     if s.startswith(("✔", "✅", "Star", "VALID")):
         return "good"
-    if s.startswith(("⚠", "Low eff", "AT RISK")):
+    if s.startswith("AT RISK"):
+        return "risk"
+    if s.startswith(("⚠", "Low eff")):
         return "warn"
     if s.startswith(("✖", "❌", "Idle", "Needs")):
         return "bad"
@@ -267,6 +269,38 @@ def month_target(city, month=None):
         if ms:
             return int(by[ms[-1]][city])
     return int(RULES["month_orders_city"].get(city, RULES["month_orders_default"]))
+
+
+def day_target(city, month=None):
+    """Orders a courier needs per working day to be on his monthly target (city target / required days)."""
+    return month_target(city, month) / max(1, RULES["min_days_month"])
+
+
+def orders_tone(orders, minimum, target):
+    """Three colours for an orders number: bad = under the minimum, good = at the target pace or above, warn = in between."""
+    if not is_num(orders) or not is_num(minimum):
+        return "neutral"
+    if orders < minimum:
+        return "bad"
+    return "good" if orders >= max(minimum, target if is_num(target) else minimum) else "warn"
+
+
+def work_days(cd):
+    """Per courier: Days Worked (online that day), Valid Days, Invalid Days (worked but failed the day rule), Absent Days (scheduled, not online)."""
+    cols = ["Days Worked", "Valid Days", "Invalid Days", "Absent Days"]
+    if cd is None or cd.empty:
+        return pd.DataFrame(columns=cols)
+    worked = cd[(cd["valid_hrs"] > 0) | (cd["delivered"] > 0)].groupby("courier_id")["date"].nunique()
+    s = sched_days(cd)
+    if s.empty:
+        inv = absent = pd.Series(dtype=int)
+    else:
+        on = (s["valid_hrs"] > 0) | (s["delivered"] > 0)
+        inv = s[on & ~s["valid"]].groupby("courier_id")["date"].nunique()
+        absent = s[~on].groupby("courier_id")["date"].nunique()
+    out = pd.DataFrame({"Days Worked": worked}).join(inv.rename("Invalid Days"), how="outer").join(absent.rename("Absent Days"), how="outer").fillna(0).astype(int)
+    out["Valid Days"] = out["Days Worked"] - out["Invalid Days"]
+    return out[cols]
 
 
 def day_lists3(cd, day):
