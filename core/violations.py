@@ -194,6 +194,38 @@ def restore_if_needed():
     return False
 
 
+# ---------------------------------------------------------------- violation rate (Keeta "Experience incentive")
+# Violation Rate = (distinct orders with a violation + rider-level violations) / (assigned orders + rider-level violations)
+# Types that are NOT in Keeta's list for this rate (compliance checks and refunds). Every other type counts.
+NOT_IN_RATE = {"vehicle check failed", "failure to complete identity verification in time", "failed to meet tga regulations",
+               "wrong items (full refund)", "items not received (full refund)"}
+NO_TASK = {"", "nan", "none", "-", "0"}
+
+
+def rate_counts(d1, d2):
+    """Per courier in [d1, d2]: v_orders = distinct orders with a counted violation, v_rider = counted violations with no order.
+    Voided violations and approved appeals do not count. Returns None when no violations at all were uploaded for the period."""
+    v = load()
+    if v.empty:
+        return None
+    v = v[(v["date"] >= pd.Timestamp(d1)) & (v["date"] <= pd.Timestamp(d2))]
+    if v.empty:
+        return None
+    ok = (v["status"].astype(str).str.strip().str.lower() != "voided") & (v["appeal"].map(appeal_kind) != "approved") \
+        & ~v["vtype"].astype(str).str.strip().str.lower().isin(NOT_IN_RATE)
+    v = v[ok].assign(courier_id=lambda x: x["courier_id"].astype(str).str.strip())
+    task = v["task_id"].astype(str).str.strip()
+    has = ~task.str.lower().isin(NO_TASK)
+    out = pd.DataFrame({"v_orders": v[has].assign(task_id=task[has]).groupby("courier_id")["task_id"].nunique(),
+                        "v_rider": v[~has].groupby("courier_id").size()}).fillna(0).astype(int)
+    return out
+
+
+def rate(v_orders, v_rider, assigned):
+    den = assigned + v_rider
+    return (v_orders + v_rider) / den * 100 if den else float("nan")
+
+
 # ---------------------------------------------------------------- Arabic names (editable)
 def ar_overrides():
     try:
