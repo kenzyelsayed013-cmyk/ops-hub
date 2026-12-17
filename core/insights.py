@@ -23,7 +23,7 @@ DEFAULT_RULES = {
     "mand_required": 6, "mand_total": 7, "min_days_month": 26, "di_total": "average",
     "month_orders_default": 380, "month_orders_city": {}, "month_orders_by_month": {},
     "max_invalid_days": 4, "rule_orders_target": True, "rule_invalid_days": True, "rule_mandatory": True, "rule_min_days": False,
-    "require_all_shifts": True,
+    "require_all_shifts": True, "violation_rate_max": 8.65,
     "targets": {"ontime_rate": [99.6, 99.0], "cancel_rate_di": [0.19, 0.5], "attendance": [100, 95], "valid_rate": [100, 90]},
 }
 RULES = json.loads(json.dumps(DEFAULT_RULES))
