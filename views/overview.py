@@ -105,6 +105,13 @@ def render():
         wdays = I.work_days(x)
         mand = x["date"].dt.dayofweek.isin(R["mandatory_weekdays"]) | x["date"].dt.strftime("%Y-%m-%d").isin(R["mandatory_dates"])
         x = x.assign(_min=np.where(mand, R["min_orders_mandatory"], R["min_orders_normal"]))
+        try:                                               # violation rate, the way Keeta scores it (core/violations.py)
+            from core import violations as V
+            vio = V.rate_counts(x["date"].min(), x["date"].max())
+        except Exception:
+            V, vio = None, None
+        vmax = float(R.get("violation_rate_max", 8.65))
+        nan = float("nan")
         rows, otone = [], {}
         for cid, g in x.groupby("courier_id"):
             if not ((g["delivered"] > 0).any() or (g["valid_hrs"] > 0).any() or (g["accepted"] > 0).any()):
@@ -115,9 +122,13 @@ def render():
             on = g[(g["valid_hrs"] > 0) | (g["delivered"] > 0)]
             if len(on):                                    # red = under the minimum of his worked days, green = on his target pace, amber = between
                 otone[cid] = I.orders_tone(dl, on["_min"].sum(), I.day_target(g["city"].iloc[-1], mkey) * int(wd["Days Worked"]))
+            vo, vr = (int(vio.loc[cid, "v_orders"]), int(vio.loc[cid, "v_rider"])) if vio is not None and cid in vio.index else (0, 0)
+            assigned = g["accepted"].sum() + g["rejected"].sum()
             rows.append({"Courier ID": cid, "Name": g["name"].iloc[-1], "City": g["city"].iloc[-1], "Supervisor": g["supervisor"].iloc[-1],
                          "Month Status": status.get(cid, "–"), "Days Worked": int(wd["Days Worked"]), "Valid Days": int(wd["Valid Days"]),
                          "Invalid Days": int(wd["Invalid Days"]), "Absent Days": int(wd["Absent Days"]),
+                         "Violations": (vo + vr) if vio is not None else nan, "Violation Rate %": V.rate(vo, vr, assigned) if vio is not None else nan,
+                         "_vr": vr, "_as": assigned,
                          "Online Hours": g["valid_hrs"].sum(), "Orders Accepted": g["accepted"].sum(), "Orders Delivered": dl,
                          "Cancelled": g["cancelled"].sum(), "Rejected (Courier)": g["rejected_courier"].sum(), "Rejected (Auto)": g["rejected_auto"].sum(),
                          "Delivery-Issue (est.)": g["di_cancels"].sum(), "Delivery Issue %": I.di_avg(g, "cancel_rate_di", "accepted") * 100,
@@ -126,7 +137,10 @@ def render():
         if ct_.empty:
             st.info("No courier activity in this selection.")
         else:
+            vt, vrt, ast = ct_["Violations"].sum(), ct_["_vr"].sum(), ct_["_as"].sum()
+            ct_ = ct_.drop(columns=["_vr", "_as"])
             tot_ = {"Courier ID": "", "Name": "ALL COURIERS", "City": "", "Supervisor": "", "Month Status": "",
+                    "Violations": vt if vio is not None else nan, "Violation Rate %": vt / (ast + vrt) * 100 if vio is not None and (ast + vrt) else nan,
                     **{c: ct_[c].sum() for c in ["Days Worked", "Valid Days", "Invalid Days", "Absent Days", "Online Hours", "Orders Accepted", "Orders Delivered",
                     "Cancelled", "Rejected (Courier)", "Rejected (Auto)", "Delivery-Issue (est.)", "On-time Orders", "Late Orders"]},
                     "Delivery Issue %": I.di_avg(x, "cancel_rate_di", "accepted") * 100,
@@ -139,9 +153,13 @@ def render():
             st.caption(f"Orders Delivered: red = under the minimum for the days he worked ({R['min_orders_normal']} a day, {R['min_orders_mandatory']} on mandatory days) · "
                        "amber = above the minimum but behind his monthly-target pace · green = on the target pace.  "
                        "Orange name = AT RISK this month.  Valid + Invalid days = days worked; Absent = scheduled days he was not online.")
+            st.caption(f"Violation Rate = (orders with a violation + violations without an order) ÷ (assigned orders + violations without an order). "
+                       f"Assigned = accepted + rejected. Voided violations and approved appeals are not counted. Target ≤ {vmax:g}%."
+                       + ("" if vio is not None else "  No violations are uploaded for these days yet."))
             fname = f"couriers_{'period' if isinstance(pick, str) else pd.Timestamp(pick).strftime('%Y%m%d')}_{f['platform']}"
             ui.table(ui.search(ct_, "ov_cq"), fname, "ov_ct", first_row=True, height=520, text_cols=["Month Status"],
-                     rules={"Invalid Days": (0, int(R["max_invalid_days"]), False), "Absent Days": (0, 2, False)}, tone=tone)
+                     rules={"Invalid Days": (0, int(R["max_invalid_days"]), False), "Absent Days": (0, 2, False),
+                            "Violation Rate %": (vmax, vmax, False)}, tone=tone)
 
     # ---------------------------------------------------------- scorecard
     ui.section("Full scorecard", "every company metric · this period vs previous · status against target where a target exists")
